@@ -1,0 +1,203 @@
+# ChatGPT Apps Development Rules
+
+This project is for building ChatGPT Apps using the Model Context Protocol (MCP). AI assistants should follow these guidelines when helping with development.
+
+## Project Context
+
+This is a ChatGPT Apps project built using the [ChatGPT Apps SDK](https://developers.openai.com/apps-sdk/), which is based on the Model Context Protocol (MCP). The project involves creating MCP servers that expose tools ChatGPT can invoke, and optionally interactive React components.
+
+## MCP Server Development Patterns
+
+### Tool Definitions
+
+- All tools must be defined with proper JSON Schema for inputs and outputs
+- Tool names should be clear, descriptive, and human-readable (not technical IDs)
+- Tool descriptions should accurately explain what the tool does
+- Follow the [official MCP Server Concepts guide](https://developers.openai.com/apps-sdk/concepts/mcp-server) for tool structure
+
+### Server Structure
+
+- MCP servers must expose a `/mcp` endpoint
+- Servers must support SSE (Server-Sent Events) and streaming HTTP
+- Servers must be accessible over HTTPS
+- Follow the [Building MCP Servers guide](https://developers.openai.com/apps-sdk/build/mcp-server) for implementation patterns
+
+### Authentication
+
+- Implement OAuth 2.1 for user-facing apps (preferred)
+- Use API keys for service-to-service authentication
+- Never expose sensitive credentials in code or tool definitions
+- Follow MCP authorization specifications
+
+## TypeScript/JavaScript Best Practices
+
+### Code Style
+
+- Use TypeScript for type safety
+- Prefer named functions at module scope, arrow functions for inline callbacks
+- Avoid `forEach` - use `for..of` loops or `for(;;)` loops instead
+- Avoid class properties that are functions - use prototyped methods instead
+- Prefer TypeScript interfaces over type declarations for object-shaped types
+
+### Example Patterns
+
+```typescript
+// Good: Named function at module scope
+export function processData(data: DataType): Result {
+  // implementation
+}
+
+// Good: Arrow function for inline callback
+arr.map((item) => processItem(item));
+
+// Good: Prototyped method
+class MyClass {
+  processMethod() {
+    // implementation
+  }
+}
+
+// Good: Interface for object shape
+interface ToolDefinition {
+  name: string;
+  description: string;
+  inputSchema: JSONSchema;
+}
+```
+
+## Security Considerations
+
+### Prompt Injection Prevention
+
+- Always sanitize and validate user inputs
+- Never trust user-provided data without validation
+- Avoid including sensitive information in tool definitions or descriptions
+- Implement proper input validation using JSON Schema
+- Review the [MCP Security Overview](https://platform.openai.com/docs/mcp/overview) for security best practices
+
+### Authentication and Access Control
+
+- Implement proper authentication for all tools
+- Use least-privilege access principles
+- Never expose API keys or secrets in code
+- Store credentials in environment variables
+- Implement rate limiting to prevent abuse
+
+### Data Handling
+
+- Only connect to trusted MCP servers
+- Validate all data from external sources
+- Implement proper error handling that doesn't leak sensitive information
+- Log errors appropriately without exposing sensitive data
+
+## Tool Definition Standards
+
+### JSON Schema Requirements
+
+- All tool inputs must have complete JSON Schema definitions
+- Output schemas should be defined when possible
+- Use appropriate validation (required fields, types, formats)
+- Provide clear descriptions for all schema properties
+
+### Tool Naming
+
+- Use clear, descriptive names (e.g., "search_flights" not "sf" or "tool_1")
+- Names should be human-readable and indicate purpose
+- Follow consistent naming conventions (snake_case recommended)
+- Avoid technical jargon in tool names
+
+### Error Handling
+
+- Tools should return clear, actionable error messages
+- Use appropriate HTTP status codes
+- Implement fallback behaviors where possible
+- Never expose internal implementation details in errors
+
+## React Component Patterns
+
+### Interactive Components
+
+- Components must be properly serialized for MCP transport
+- Use React 18+ compatible patterns
+- Ensure components are self-contained and don't rely on external state
+- Test components independently before integrating
+
+### Component Structure
+
+- Keep components focused and single-purpose
+- Use proper TypeScript types for props
+- Implement proper error boundaries
+- Ensure components render correctly in ChatGPT's interface
+
+## Testing and Validation
+
+### Testing Requirements
+
+- All tools must be tested with MCP Inspector before deployment
+- Test error cases and edge conditions
+- Verify authentication flows work correctly
+- Test component rendering in ChatGPT interface
+- Follow the [Quickstart Guide](https://developers.openai.com/apps-sdk/quickstart) for testing procedures
+
+### Validation Checklist
+
+- [ ] Tools are properly defined with JSON Schema
+- [ ] Server is accessible over HTTPS
+- [ ] Authentication is implemented correctly
+- [ ] Error handling is robust
+- [ ] Components render correctly
+- [ ] Performance meets requirements (< 2 seconds for most operations)
+- [ ] Security best practices are followed
+
+## Development Workflow
+
+### Before Making Changes
+
+1. Review relevant documentation:
+   - [ChatGPT Apps SDK Documentation](https://developers.openai.com/apps-sdk/)
+   - [MCP Server Concepts](https://developers.openai.com/apps-sdk/concepts/mcp-server)
+   - [Building MCP Servers](https://developers.openai.com/apps-sdk/build/mcp-server)
+
+2. Check existing code patterns and follow them
+3. Ensure changes align with project structure (see PROJECT_STRUCTURE.md)
+
+### When Implementing Tools
+
+1. Define tool with proper JSON Schema
+2. Implement tool handler with error handling
+3. Add authentication if required
+4. Test locally with MCP Inspector
+5. Document tool purpose and usage
+
+### When Creating Components
+
+1. Design component interface
+2. Implement React component
+3. Ensure proper serialization
+4. Test rendering in ChatGPT
+5. Document component props and behavior
+
+## Documentation Standards
+
+- Include JSDoc comments for all exported functions and classes
+- Document tool purposes, inputs, and outputs
+- Keep README files up to date
+- Reference official documentation when appropriate
+- Include examples in documentation
+
+## References
+
+- [ChatGPT Apps SDK Documentation](https://developers.openai.com/apps-sdk/)
+- [MCP Server Concepts](https://developers.openai.com/apps-sdk/concepts/mcp-server)
+- [Building MCP Servers](https://developers.openai.com/apps-sdk/build/mcp-server)
+- [Deploy & Connect](https://developers.openai.com/apps-sdk/deploy/connect-chatgpt)
+- [App Submission Guidelines](https://developers.openai.com/apps-sdk/app-submission-guidelines)
+- [Developer Mode Guide](https://platform.openai.com/docs/guides/developer-mode)
+- [MCP Overview](https://platform.openai.com/docs/mcp/overview)
+
+## Project-Specific Notes
+
+- This is a flight app project - tools should relate to flight search, booking, or related functionality
+- Follow the project structure outlined in PROJECT_STRUCTURE.md
+- Refer to other documentation files (CHATGPT_APPS_GUIDE.md, DEVELOPMENT_WORKFLOW.md, etc.) for detailed guidance
+- Always prioritize security and user experience
