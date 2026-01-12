@@ -10,7 +10,7 @@
     "type": "git",
     "url": "git+https://github.com/benlesh/chatgpt-flight-app.git"
   },
-  "license": "ISC",
+  "license": "Private",
   "author": "",
   "type": "commonjs",
   "main": "index.js",
