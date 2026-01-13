@@ -1,13 +1,23 @@
 #!/usr/bin/env tsx
 import { spawn, execSync } from 'node:child_process';
+import {
+  detectTunnel,
+  isTunnelRunning,
+  readTunnelUrl,
+  writeTunnelUrl,
+  getTunnelStatus,
+  type TunnelInfo,
+} from './tunnel-manager.js';
 
-const PORT = process.env.PORT || '3000';
-
-interface TunnelInfo {
-  name: string;
-  command: string;
-  available: boolean;
+function validatePort(port: string): string {
+  const portNum = parseInt(port, 10);
+  if (isNaN(portNum) || portNum < 1 || portNum > 65535) {
+    throw new Error(`Invalid port: ${port}. Must be a number between 1 and 65535.`);
+  }
+  return String(portNum);
 }
+
+const PORT = validatePort(process.env.PORT || '3000');
 
 interface PackageManager {
   name: string;
@@ -56,29 +66,6 @@ function detectPackageManager(): PackageManager | null {
   return null;
 }
 
-function detectTunnel(): TunnelInfo | null {
-  const tunnels: TunnelInfo[] = [
-    {
-      name: 'ngrok',
-      command: 'ngrok',
-      available: checkCommand('ngrok'),
-    },
-    {
-      name: 'cloudflared',
-      command: 'cloudflared',
-      available: checkCommand('cloudflared'),
-    },
-  ];
-
-  for (const tunnel of tunnels) {
-    if (tunnel.available) {
-      return tunnel;
-    }
-  }
-
-  return null;
-}
-
 function startTunnel(tunnel: TunnelInfo, port: string): void {
   let args: string[];
   let urlPattern: RegExp;
@@ -92,14 +79,28 @@ function startTunnel(tunnel: TunnelInfo, port: string): void {
     urlPattern = /https:\/\/[\w-]+\.trycloudflare\.com/g;
   }
 
-  console.error(`Starting ${tunnel.name} tunnel on port ${port}...`);
-  console.error(`\n📋 Copy this URL for ChatGPT connector: https://<tunnel-url>/mcp\n`);
+  console.error(`Starting ${tunnel.name} tunnel on port ${port}...\n`);
 
   const proc = spawn(tunnel.command, args, {
     stdio: ['ignore', 'pipe', 'pipe'],
   });
 
   let output = '';
+  let urlDisplayed = false;
+
+  const displayUrl = (url: string) => {
+    if (urlDisplayed) return;
+    urlDisplayed = true;
+    writeTunnelUrl(url);
+    const connectorUrl = `${url}/mcp`;
+    
+    console.error('\n' + '='.repeat(80));
+    console.error('🚀 TUNNEL IS READY!');
+    console.error('='.repeat(80));
+    console.error('\n📋 Copy this URL for ChatGPT connector:\n');
+    console.error(`   ${connectorUrl}\n`);
+    console.error('='.repeat(80) + '\n');
+  };
 
   proc.stdout?.on('data', (data: Buffer) => {
     const text = data.toString();
@@ -109,9 +110,7 @@ function startTunnel(tunnel: TunnelInfo, port: string): void {
     // Try to extract URL from output
     const matches = text.match(urlPattern);
     if (matches && matches.length > 0) {
-      const url = matches[0];
-      console.error(`\n✅ Tunnel URL: ${url}`);
-      console.error(`📋 ChatGPT Connector URL: ${url}/mcp\n`);
+      displayUrl(matches[0]);
     }
   });
 
@@ -120,12 +119,10 @@ function startTunnel(tunnel: TunnelInfo, port: string): void {
     output += text;
     process.stderr.write(text);
 
-    // Try to extract URL from stderr (ngrok sometimes outputs here)
+    // Try to extract URL from stderr (cloudflared/ngrok sometimes outputs here)
     const matches = text.match(urlPattern);
     if (matches && matches.length > 0) {
-      const url = matches[0];
-      console.error(`\n✅ Tunnel URL: ${url}`);
-      console.error(`📋 ChatGPT Connector URL: ${url}/mcp\n`);
+      displayUrl(matches[0]);
     }
   });
 
@@ -153,27 +150,68 @@ function startTunnel(tunnel: TunnelInfo, port: string): void {
   });
 }
 
-const tunnel = detectTunnel();
-
-if (!tunnel) {
-  console.error('❌ No tunneling service found.');
+// Check if tunnel is already running
+if (isTunnelRunning(PORT)) {
+  const status = getTunnelStatus(PORT);
+  const savedUrl = status.savedUrl;
   
-  const pkgManager = detectPackageManager();
-  
-  if (pkgManager) {
-    console.error(`\n📦 Detected package manager: ${pkgManager.name}`);
-    console.error('\nInstall a tunneling service using one of these commands:\n');
-    console.error('  ngrok:');
-    console.error(`    ${pkgManager.installCommands.ngrok}\n`);
-    console.error('  cloudflared:');
-    console.error(`    ${pkgManager.installCommands.cloudflared}\n`);
-  } else {
-    console.error('\nPlease install one of the following:');
-    console.error('  • ngrok: https://ngrok.com/download');
-    console.error('  • cloudflared: https://developers.cloudflare.com/cloudflare-one/connections/connect-apps/install-and-setup/installation/');
+  console.error('✅ Tunnel is already running!');
+  if (status.processes.length > 0) {
+    console.error(`   Process(es): ${status.processes.map(p => `${p.command} (PID ${p.pid})`).join(', ')}`);
   }
   
-  process.exit(1);
-}
+  if (savedUrl) {
+    const connectorUrl = `${savedUrl}/mcp`;
+    console.error('\n📋 ChatGPT connector URL:\n');
+    console.error(`   ${connectorUrl}\n`);
+  } else {
+    console.error('\n⚠️  Tunnel URL not saved. Waiting for tunnel to output URL...');
+    console.error('   (You may need to check the tunnel output manually)\n');
+  }
+  
+  // Keep this process alive to maintain tunnel connection
+  process.on('SIGINT', () => {
+    console.error('\n\n⚠️  Tunnel is still running. Use "pnpm tunnel:stop" to stop it.\n');
+    process.exit(0);
+  });
+  
+  process.on('SIGTERM', () => {
+    process.exit(0);
+  });
+  
+  // Keep process alive
+  setInterval(() => {}, 1000);
+} else {
+  const tunnel = detectTunnel();
 
-startTunnel(tunnel, PORT);
+  if (!tunnel) {
+    console.error('❌ No tunneling service found.');
+    
+    const pkgManager = detectPackageManager();
+    
+    if (pkgManager) {
+      console.error(`\n📦 Detected package manager: ${pkgManager.name}`);
+      console.error('\nInstall a tunneling service using one of these commands:\n');
+      console.error('  ngrok:');
+      console.error(`    ${pkgManager.installCommands.ngrok}\n`);
+      console.error('  cloudflared:');
+      console.error(`    ${pkgManager.installCommands.cloudflared}\n`);
+    } else {
+      console.error('\nPlease install one of the following:');
+      console.error('  • ngrok: https://ngrok.com/download');
+      console.error('  • cloudflared: https://developers.cloudflare.com/cloudflare-one/connections/connect-apps/install-and-setup/installation/');
+    }
+    
+    process.exit(1);
+  }
+
+  // Check for saved URL and display it
+  const savedUrl = readTunnelUrl();
+  if (savedUrl) {
+    console.error('📋 Previous tunnel URL found:');
+    console.error(`   ${savedUrl}/mcp\n`);
+    console.error('Starting new tunnel...\n');
+  }
+
+  startTunnel(tunnel, PORT);
+}

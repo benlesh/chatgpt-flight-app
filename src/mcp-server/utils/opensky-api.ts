@@ -129,6 +129,7 @@ import type {
   OpenSkyApiConfig,
   StatesResponse,
   StatesOptions,
+  StateVector,
   FlightsResponse,
   FlightsOptions,
   TrackResponse,
@@ -189,8 +190,12 @@ export class OpenSkyApi {
    * ```
    */
   constructor(config: OpenSkyApiConfig = {}) {
+    // Ensure baseUrl ends with / for proper URL resolution
+    const baseUrl = config.baseUrl || 'https://opensky-network.org/api';
+    const normalizedBaseUrl = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
+    
     this.config = {
-      baseUrl: config.baseUrl || 'https://opensky-network.org/api',
+      baseUrl: normalizedBaseUrl,
       tokenUrl:
         config.tokenUrl ||
         'https://auth.opensky-network.org/auth/realms/opensky-network/protocol/openid-connect/token',
@@ -212,6 +217,8 @@ export class OpenSkyApi {
    */
   private async authenticate(): Promise<string> {
     if (!this.config.clientId || !this.config.clientSecret) {
+      console.error('=== Authentication Error ===');
+      console.error('Missing credentials - Client ID:', !!this.config.clientId, 'Client Secret:', !!this.config.clientSecret);
       throw new OpenSkyApiError(
         'OAuth2 credentials (clientId and clientSecret) are required for authentication'
       );
@@ -219,8 +226,13 @@ export class OpenSkyApi {
 
     // Check if we have a valid cached token
     if (this.accessToken && Date.now() < this.tokenExpiresAt) {
+      console.error('Using cached authentication token');
       return this.accessToken;
     }
+
+    console.error('=== Authenticating with OpenSky ===');
+    console.error('Token URL:', this.config.tokenUrl);
+    console.error('Client ID:', this.config.clientId.substring(0, 10) + '...');
 
     try {
       const params = new URLSearchParams({
@@ -243,8 +255,15 @@ export class OpenSkyApi {
 
       clearTimeout(timeoutId);
 
+      console.error('Auth response status:', response.status, response.statusText);
+      console.error('Auth response headers:', JSON.stringify(Object.fromEntries(response.headers.entries()), null, 2));
+
       if (!response.ok) {
         const errorText = await response.text().catch(() => 'Unknown error');
+        console.error('=== Authentication Failed ===');
+        console.error('Status:', response.status);
+        console.error('Response:', errorText);
+        console.error('============================');
         throw new OpenSkyApiError(
           `Authentication failed: ${errorText}`,
           response.status,
@@ -257,8 +276,20 @@ export class OpenSkyApi {
       // Set expiration time to 90% of the actual expiration to account for clock skew
       this.tokenExpiresAt = Date.now() + (tokenData.expires_in * 900);
 
+      console.error('Authentication successful');
+      console.error('Token expires in:', tokenData.expires_in, 'seconds');
+      console.error('===========================');
+
       return this.accessToken;
     } catch (error) {
+      console.error('=== Authentication Exception ===');
+      console.error('Error type:', error instanceof Error ? error.constructor.name : typeof error);
+      console.error('Error message:', error instanceof Error ? error.message : String(error));
+      if (error instanceof Error && error.stack) {
+        console.error('Stack:', error.stack);
+      }
+      console.error('================================');
+      
       if (error instanceof OpenSkyApiError) {
         throw error;
       }
@@ -293,27 +324,71 @@ export class OpenSkyApi {
 
     const headers: HeadersInit = {
       'Accept': 'application/json',
+      'User-Agent': 'OpenSky-API-Client/1.0.0 (https://github.com/benlesh/chatgpt-flight-app)',
       ...options.headers,
     };
 
+    // Log request details
+    console.error('=== OpenSky API Request ===');
+    console.error('URL:', url.toString());
+    console.error('Method:', options.method || 'GET');
+    console.error('Require Auth:', requireAuth);
+    console.error('Has Client ID:', !!this.config.clientId);
+    console.error('Has Client Secret:', !!this.config.clientSecret);
+    console.error('Client ID value:', this.config.clientId ? `"${this.config.clientId.substring(0, 10)}..."` : 'undefined');
+    console.error('Client Secret value:', this.config.clientSecret ? `"${this.config.clientSecret.substring(0, 10)}..."` : 'undefined');
+    console.error('Has Username:', !!this.config.username);
+    console.error('Has Password:', !!this.config.password);
+
     // Add authentication if required or if credentials are provided
-    if (requireAuth || this.config.clientId || this.config.username) {
+    const shouldAuthenticate = requireAuth || (this.config.clientId && this.config.clientSecret) || (this.config.username && this.config.password);
+    console.error('Should authenticate:', shouldAuthenticate);
+    
+    if (shouldAuthenticate) {
       if (this.config.clientId && this.config.clientSecret) {
         // OAuth2 authentication
-        const token = await this.authenticate();
-        headers['Authorization'] = `Bearer ${token}`;
+        console.error('>>> Attempting OAuth2 authentication...');
+        try {
+          const token = await this.authenticate();
+          console.error('>>> OAuth2 authentication successful');
+          console.error('Auth token obtained (first 20 chars):', token.substring(0, 20));
+          headers['Authorization'] = `Bearer ${token}`;
+        } catch (authError) {
+          console.error('>>> OAuth2 authentication failed:', authError instanceof Error ? authError.message : String(authError));
+          throw authError;
+        }
       } else if (this.config.username && this.config.password) {
         // Legacy basic authentication
+        console.error('Using Basic authentication');
         const credentials = Buffer.from(
           `${this.config.username}:${this.config.password}`
         ).toString('base64');
         headers['Authorization'] = `Basic ${credentials}`;
       } else if (requireAuth) {
+        console.error('ERROR: Authentication required but credentials missing');
+        console.error('Client ID present:', !!this.config.clientId);
+        console.error('Client Secret present:', !!this.config.clientSecret);
+        console.error('Username present:', !!this.config.username);
+        console.error('Password present:', !!this.config.password);
         throw new OpenSkyApiError(
           'Authentication credentials are required for this endpoint'
         );
       }
+    } else {
+      console.error('>>> Making anonymous request (no authentication)');
+      console.error('Reason: requireAuth=false, and no valid credentials found');
     }
+
+    // Log request headers (without sensitive data)
+    const logHeaders: Record<string, string> = {};
+    for (const [key, value] of Object.entries(headers)) {
+      if (key.toLowerCase() === 'authorization') {
+        logHeaders[key] = typeof value === 'string' ? value.substring(0, 30) + '...' : '[hidden]';
+      } else {
+        logHeaders[key] = String(value);
+      }
+    }
+    console.error('Request headers:', JSON.stringify(logHeaders, null, 2));
 
     try {
       const controller = new AbortController();
@@ -327,23 +402,97 @@ export class OpenSkyApi {
 
       clearTimeout(timeoutId);
 
+      console.error('Response status:', response.status, response.statusText);
+      console.error('Response headers:', JSON.stringify(Object.fromEntries(response.headers.entries()), null, 2));
+
       if (!response.ok) {
         let errorMessage = `API request failed with status ${response.status}`;
         let errorData: OpenSkyApiErrorType | null = null;
+        let responseText = '';
 
         try {
-          errorData = (await response.json()) as OpenSkyApiErrorType;
-          errorMessage = errorData.message || errorData.error || errorMessage;
-        } catch {
-          // If response is not JSON, use status text
+          responseText = await response.text();
+          console.error('=== Response Body (Raw) ===');
+          console.error(responseText);
+          console.error('===========================');
+          
+          if (responseText) {
+            try {
+              errorData = JSON.parse(responseText) as OpenSkyApiErrorType;
+              errorMessage = errorData.message || errorData.error || errorMessage;
+            } catch {
+              // Not JSON, use as-is
+              errorMessage = responseText || response.statusText || errorMessage;
+            }
+          }
+        } catch (parseError) {
+          console.error('Error reading response body:', parseError);
           errorMessage = response.statusText || errorMessage;
         }
+
+        console.error('=== OpenSky API Error ===');
+        console.error('Status:', response.status);
+        console.error('Status Text:', response.statusText);
+        console.error('Message:', errorMessage);
+        console.error('Error data:', errorData);
+        console.error('Request URL:', url.toString());
+        console.error('Request Method:', options.method || 'GET');
+        console.error('Has Authorization Header:', !!headers['Authorization']);
+        if (headers['Authorization']) {
+          console.error('Authorization Header (first 30 chars):', String(headers['Authorization']).substring(0, 30) + '...');
+        }
+        if (response.status === 403) {
+          console.error('>>> 403 FORBIDDEN - Possible causes:');
+          console.error('   - Invalid or expired OAuth2 token');
+          console.error('   - Missing or incorrect credentials');
+          console.error('   - Rate limit exceeded');
+          console.error('   - IP address blocked');
+          console.error('   - Endpoint requires authentication but token missing');
+        }
+        console.error('========================');
 
         throw new OpenSkyApiError(errorMessage, response.status, errorData?.error);
       }
 
-      return (await response.json()) as T;
+      const responseData = await response.json() as T;
+      console.error('Request successful');
+      
+      // Log response data structure for debugging
+      if (endpoint.includes('states/all') || endpoint.includes('states/own')) {
+        console.error('=== Raw Response Data Structure ===');
+        console.error('Response type:', typeof responseData);
+        console.error('Response keys:', Object.keys(responseData as any));
+        const statesResp = responseData as any;
+        if (statesResp.states) {
+          console.error('States array length:', statesResp.states.length);
+          console.error('States is array?', Array.isArray(statesResp.states));
+          if (statesResp.states.length > 0) {
+            const firstState = statesResp.states[0];
+            console.error('First state type:', typeof firstState);
+            console.error('First state is array?', Array.isArray(firstState));
+            console.error('First state:', JSON.stringify(firstState, null, 2));
+            if (Array.isArray(firstState)) {
+              console.error('First state array length:', firstState.length);
+              console.error('First state array contents:', firstState);
+            } else if (typeof firstState === 'object' && firstState !== null) {
+              console.error('First state object keys:', Object.keys(firstState));
+            }
+          }
+        }
+        console.error('===================================');
+      }
+      
+      console.error('=======================');
+      return responseData;
     } catch (error) {
+      console.error('=== Request Exception ===');
+      console.error('Error type:', error instanceof Error ? error.constructor.name : typeof error);
+      console.error('Error message:', error instanceof Error ? error.message : String(error));
+      if (error instanceof Error && error.stack) {
+        console.error('Stack:', error.stack);
+      }
+      console.error('==========================');
+      
       if (error instanceof OpenSkyApiError) {
         throw error;
       }
@@ -382,6 +531,95 @@ export class OpenSkyApi {
     }
 
     return params;
+  }
+
+  /**
+   * Parses a state vector array into a StateVector object
+   * 
+   * The OpenSky API returns state vectors as arrays with 17 elements:
+   * [icao24, callsign, origin_country, time_position, last_contact, longitude, 
+   *  latitude, baro_altitude, on_ground, velocity, true_track, vertical_rate, 
+   *  sensors, geo_altitude, squawk, spi, position_source]
+   * 
+   * @param stateArray - Array representation of a state vector
+   * @returns Parsed StateVector object
+   * @private
+   */
+  private parseStateVector(stateArray: unknown[]): StateVector {
+    // Handle both array format (from API) and already-parsed object format
+    if (!Array.isArray(stateArray)) {
+      // Already an object, return as-is (shouldn't happen but handle gracefully)
+      return stateArray as StateVector;
+    }
+
+    // Parse array format according to OpenSky API specification
+    // Array indices: 0=icao24, 1=callsign, 2=origin_country, 3=time_position,
+    // 4=last_contact, 5=longitude, 6=latitude, 7=baro_altitude, 8=on_ground,
+    // 9=velocity, 10=true_track, 11=vertical_rate, 12=sensors, 13=geo_altitude,
+    // 14=squawk, 15=spi, 16=position_source
+    return {
+      icao24: String(stateArray[0] || ''),
+      callsign: stateArray[1] ? String(stateArray[1]).trim() || null : null,
+      originCountry: String(stateArray[2] || ''),
+      timePosition: typeof stateArray[3] === 'number' ? stateArray[3] : null,
+      lastContact: Number(stateArray[4]) || 0,
+      longitude: typeof stateArray[5] === 'number' ? stateArray[5] : null,
+      latitude: typeof stateArray[6] === 'number' ? stateArray[6] : null,
+      baroAltitude: typeof stateArray[7] === 'number' ? stateArray[7] : null,
+      onGround: Boolean(stateArray[8]),
+      velocity: typeof stateArray[9] === 'number' ? stateArray[9] : null,
+      trueTrack: typeof stateArray[10] === 'number' ? stateArray[10] : null,
+      verticalRate: typeof stateArray[11] === 'number' ? stateArray[11] : null,
+      sensors: Array.isArray(stateArray[12]) ? stateArray[12] as number[] : null,
+      geoAltitude: typeof stateArray[13] === 'number' ? stateArray[13] : null,
+      squawk: stateArray[14] ? String(stateArray[14]) : null,
+      spi: Boolean(stateArray[15]),
+      positionSource: Number(stateArray[16]) || 0,
+    };
+  }
+
+  /**
+   * Parses a StatesResponse, converting array-format state vectors to objects
+   * 
+   * @param response - Raw API response (may have array or object format states)
+   * @returns Parsed StatesResponse with StateVector objects
+   * @private
+   */
+  private parseStatesResponse(response: any): StatesResponse {
+    if (!response.states || !Array.isArray(response.states)) {
+      return {
+        time: response.time || 0,
+        states: null,
+      };
+    }
+
+    // Check if states are already objects or arrays
+    const firstState = response.states[0];
+    const needsParsing = Array.isArray(firstState);
+
+    console.error('=== Parsing States Response ===');
+    console.error('Total states:', response.states.length);
+    console.error('Needs parsing (array format)?', needsParsing);
+    if (needsParsing && response.states.length > 0) {
+      console.error('Sample raw array state:', JSON.stringify(firstState));
+    }
+
+    const parsedStates = needsParsing
+      ? response.states.map((state: unknown[]) => this.parseStateVector(state))
+      : response.states;
+
+    if (parsedStates.length > 0) {
+      console.error('Sample parsed state:', JSON.stringify(parsedStates[0], null, 2));
+      console.error('Sample parsed state callsign:', parsedStates[0].callsign);
+      console.error('Sample parsed state baroAltitude:', parsedStates[0].baroAltitude);
+      console.error('Sample parsed state velocity:', parsedStates[0].velocity);
+    }
+    console.error('============================');
+
+    return {
+      time: response.time || 0,
+      states: parsedStates,
+    };
   }
 
   /**
@@ -433,9 +671,10 @@ export class OpenSkyApi {
     }
 
     const queryString = this.buildQueryParams(params).toString();
-    const endpoint = `/states/all${queryString ? `?${queryString}` : ''}`;
+    const endpoint = `states/all${queryString ? `?${queryString}` : ''}`;
 
-    return this.request<StatesResponse>(endpoint);
+    const rawResponse = await this.request<any>(endpoint);
+    return this.parseStatesResponse(rawResponse);
   }
 
   /**
@@ -472,9 +711,10 @@ export class OpenSkyApi {
     }
 
     const queryString = this.buildQueryParams(params).toString();
-    const endpoint = `/states/own${queryString ? `?${queryString}` : ''}`;
+    const endpoint = `states/own${queryString ? `?${queryString}` : ''}`;
 
-    return this.request<StatesResponse>(endpoint, {}, true);
+    const rawResponse = await this.request<any>(endpoint, {}, true);
+    return this.parseStatesResponse(rawResponse);
   }
 
   /**
@@ -510,7 +750,7 @@ export class OpenSkyApi {
     }
 
     const queryString = this.buildQueryParams(params).toString();
-    const endpoint = `/flights/all?${queryString}`;
+    const endpoint = `flights/all?${queryString}`;
 
     return this.request<FlightsResponse>(endpoint, {}, true);
   }
@@ -576,7 +816,7 @@ export class OpenSkyApi {
     }
 
     const queryString = this.buildQueryParams(params).toString();
-    const endpoint = `/tracks/all?${queryString}`;
+    const endpoint = `tracks/all?${queryString}`;
 
     return this.request<TrackResponse>(endpoint, {}, true);
   }

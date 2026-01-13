@@ -17,9 +17,13 @@
   "scripts": {
     "dev": "tsx scripts/dev-with-tunnel.ts",
     "dev:server": "tsx watch src/mcp-server/server.ts",
+    "dev:server-only": "tsx watch src/mcp-server/server.ts",
+    "dev:tunnel": "tsx scripts/start-tunnel.ts",
     "start": "tsx src/mcp-server/server.ts",
     "build": "tsc",
     "tunnel": "tsx scripts/start-tunnel.ts",
+    "tunnel:stop": "tsx scripts/tunnel-stop.ts",
+    "tunnel:status": "tsx scripts/tunnel-status.ts",
     "check:tunnel": "tsx scripts/detect-tunnel.ts",
     "test:mcp": "npx @modelcontextprotocol/inspector@latest http://localhost:3000/mcp",
     "test": "echo \"Error: no test specified\" && exit 1"

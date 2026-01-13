@@ -57,7 +57,15 @@ function waitForServer(port: number, timeout: number = 30000): Promise<void> {
   });
 }
 
-const port = parseInt(process.env.PORT || '3000', 10);
+function validatePort(port: string): number {
+  const portNum = parseInt(port, 10);
+  if (isNaN(portNum) || portNum < 1 || portNum > 65535) {
+    throw new Error(`Invalid port: ${port}. Must be a number between 1 and 65535.`);
+  }
+  return portNum;
+}
+
+const port = validatePort(process.env.PORT || '3000');
 const timeout = parseInt(process.env.TIMEOUT || '30000', 10);
 
 waitForServer(port, timeout)

@@ -2,6 +2,11 @@
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
+import {
+  isTunnelRunning,
+  getTunnelStatus,
+  readTunnelUrl,
+} from './tunnel-manager.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -14,10 +19,33 @@ const childEnv = {
   PORT,
 };
 
-// Start the dev server
-console.error('🚀 Starting MCP server in development mode...\n');
-console.error('⏳ Waiting for server to start, then tunnel will begin...\n');
+// Check tunnel status before starting
+const tunnelStatus = (() => {
+  try {
+    return getTunnelStatus(PORT);
+  } catch (error) {
+    console.error('Error getting tunnel status:', error);
+    return { running: false, processes: [], savedUrl: null };
+  }
+})();
+const tunnelRunning = tunnelStatus.running;
+const savedUrl = tunnelStatus.savedUrl;
 
+if (tunnelRunning) {
+  console.error('✅ Tunnel is already running!');
+  if (tunnelStatus.processes.length > 0) {
+    console.error(`   Process(es): ${tunnelStatus.processes.map(p => `${p.command} (PID ${p.pid})`).join(', ')}`);
+  }
+  if (savedUrl) {
+    console.error(`\n📋 ChatGPT connector URL: ${savedUrl}/mcp\n`);
+  }
+  console.error('🚀 Starting MCP server in development mode...\n');
+} else {
+  console.error('🚀 Starting MCP server in development mode...\n');
+  console.error('⏳ Waiting for server to start, then tunnel will begin...\n');
+}
+
+// Start the dev server
 const serverProcess = spawn('pnpm', ['dev:server'], {
   stdio: 'inherit',
   shell: true,
@@ -26,7 +54,7 @@ const serverProcess = spawn('pnpm', ['dev:server'], {
 
 let tunnelProcess: ReturnType<typeof spawn> | null = null;
 
-// Wait for server to be ready, then start tunnel
+// Wait for server to be ready, then start tunnel (if not already running)
 const waitScript = join(__dirname, 'wait-for-server.ts');
 const waitProcess = spawn('tsx', [waitScript], {
   stdio: 'pipe',
@@ -36,11 +64,17 @@ const waitProcess = spawn('tsx', [waitScript], {
 
 waitProcess.on('exit', (code) => {
   if (code === 0) {
-    startTunnel();
+    if (!tunnelRunning) {
+      startTunnel();
+    } else {
+      console.error('\n✅ Server is ready. Tunnel is already running.\n');
+    }
   } else {
     // Fallback: start tunnel after delay even if check failed
-    console.error('⚠️  Server check failed, starting tunnel anyway...\n');
-    setTimeout(startTunnel, 2000);
+    if (!tunnelRunning) {
+      console.error('⚠️  Server check failed, starting tunnel anyway...\n');
+      setTimeout(startTunnel, 2000);
+    }
   }
 });
 
@@ -49,6 +83,14 @@ waitProcess.stdout?.pipe(process.stdout);
 
 function startTunnel() {
   if (tunnelProcess) return; // Already started
+  if (isTunnelRunning(PORT)) {
+    // Tunnel already running, don't start another
+    const url = readTunnelUrl();
+    if (url) {
+      console.error(`\n✅ Tunnel already running: ${url}/mcp\n`);
+    }
+    return;
+  }
   
   console.error('\n🌐 Starting tunnel...\n');
   
@@ -68,13 +110,19 @@ function startTunnel() {
 
 // Cleanup handlers
 function cleanup() {
-  if (tunnelProcess) {
+  // Only kill tunnel if we started it (not if it was already running)
+  if (tunnelProcess && !tunnelRunning) {
     tunnelProcess.kill('SIGTERM');
   }
   if (waitProcess && !waitProcess.killed) {
     waitProcess.kill('SIGTERM');
   }
   serverProcess.kill('SIGTERM');
+  
+  if (tunnelRunning) {
+    console.error('\n⚠️  Tunnel is still running. Use "pnpm tunnel:stop" to stop it.\n');
+  }
+  
   process.exit(0);
 }
 

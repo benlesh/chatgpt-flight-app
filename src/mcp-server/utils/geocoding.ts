@@ -3,7 +3,13 @@
  * 
  * Uses Nominatim (OpenStreetMap) API for geocoding - free, no API key required.
  * 
+ * IMPORTANT: Nominatim requires:
+ * - A valid User-Agent header identifying your application
+ * - A valid contact email (set NOMINATIM_CONTACT_EMAIL env var)
+ * - Rate limiting: max 1 request per second
+ * 
  * @see https://nominatim.org/release-docs/develop/api/Overview/
+ * @see https://operations.osmfoundation.org/policies/nominatim/
  */
 
 /**
@@ -26,6 +32,42 @@ export class GeocodingError extends Error {
 }
 
 /**
+ * Rate limiter for Nominatim API (max 1 request per second)
+ */
+let lastRequestTime = 0;
+const MIN_REQUEST_INTERVAL_MS = 1000; // 1 second
+
+/**
+ * Ensures we respect Nominatim's rate limit of 1 request per second
+ */
+async function rateLimit(): Promise<void> {
+  const now = Date.now();
+  const timeSinceLastRequest = now - lastRequestTime;
+  
+  if (timeSinceLastRequest < MIN_REQUEST_INTERVAL_MS) {
+    const waitTime = MIN_REQUEST_INTERVAL_MS - timeSinceLastRequest;
+    await new Promise((resolve) => setTimeout(resolve, waitTime));
+  }
+  
+  lastRequestTime = Date.now();
+}
+
+/**
+ * Gets the User-Agent string for Nominatim requests
+ * 
+ * Nominatim requires a valid User-Agent that identifies your application
+ * and includes contact information. Set NOMINATIM_CONTACT_EMAIL env var
+ * to provide your contact email.
+ */
+function getUserAgent(): string {
+  // return 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36';
+
+  const contactEmail = process.env.NOMINATIM_CONTACT_EMAIL || 'ben@benlesh.com';
+  // Use a more descriptive User-Agent format that Nominatim prefers
+  return `ChatGPT-Flight-App/1.0.0 (https://github.com/benlesh/chatgpt-flight-app; ${contactEmail})`;
+}
+
+/**
  * Geocodes a location string (city/state or zip code) to latitude/longitude coordinates
  * 
  * Uses Nominatim (OpenStreetMap) API. Rate limit: max 1 request per second.
@@ -45,18 +87,33 @@ export async function geocodeLocation(location: string): Promise<GeocodingResult
     throw new GeocodingError('Location cannot be empty');
   }
 
+  // Respect Nominatim's rate limit (1 request per second)
+  await rateLimit();
+
   const encodedLocation = encodeURIComponent(location.trim());
   const url = `https://nominatim.openstreetmap.org/search?q=${encodedLocation}&format=json&limit=1`;
 
   try {
     const response = await fetch(url, {
       headers: {
-        'User-Agent': 'ChatGPT-Flight-App/1.0.0 (contact: your-email@example.com)',
+        'User-Agent': getUserAgent(),
         'Accept': 'application/json',
+        'Accept-Language': 'en',
       },
     });
 
     if (!response.ok) {
+      // Provide more helpful error messages for common status codes
+      if (response.status === 403) {
+        throw new GeocodingError(
+          'Geocoding API request forbidden (403). Please ensure NOMINATIM_CONTACT_EMAIL environment variable is set to a valid email address.'
+        );
+      }
+      if (response.status === 429) {
+        throw new GeocodingError(
+          'Geocoding API rate limit exceeded. Please wait a moment and try again.'
+        );
+      }
       throw new GeocodingError(
         `Geocoding API request failed with status ${response.status}`
       );

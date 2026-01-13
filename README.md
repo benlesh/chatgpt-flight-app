@@ -31,7 +31,12 @@ pnpm install
 3. (Optional) Create a `.env` file for environment variables:
 ```bash
 PORT=3000
+OPENSKY_CLIENT_ID=<clientid>
+OPENSKY_CLIENT_SECRET=<secret>
+NOMINATIM_CONTACT_EMAIL=<your-email@example.com>
 ```
+
+**Note:** `NOMINATIM_CONTACT_EMAIL` is required for the Nominatim geocoding service. Nominatim's usage policy requires a valid contact email in the User-Agent header. Set this to your email address to avoid 403 errors.
 
 ## Development Process
 
