@@ -45,41 +45,88 @@ if (tunnelRunning) {
   console.error('⏳ Waiting for server to start, then tunnel will begin...\n');
 }
 
-// Start the dev server
-const serverProcess = spawn('pnpm', ['dev:server'], {
+// Build the component first
+console.error('📦 Building React component...\n');
+const buildProcess = spawn('pnpm', ['build:component'], {
   stdio: 'inherit',
   shell: true,
   env: childEnv,
 });
 
-let tunnelProcess: ReturnType<typeof spawn> | null = null;
-
-// Wait for server to be ready, then start tunnel (if not already running)
-const waitScript = join(__dirname, 'wait-for-server.ts');
-const waitProcess = spawn('tsx', [waitScript], {
-  stdio: 'pipe',
-  shell: true,
-  env: childEnv,
-});
-
-waitProcess.on('exit', (code) => {
-  if (code === 0) {
-    if (!tunnelRunning) {
-      startTunnel();
-    } else {
-      console.error('\n✅ Server is ready. Tunnel is already running.\n');
-    }
+buildProcess.on('exit', (buildCode) => {
+  if (buildCode !== 0 && buildCode !== null) {
+    console.error('⚠️  Component build failed, but continuing...\n');
   } else {
-    // Fallback: start tunnel after delay even if check failed
-    if (!tunnelRunning) {
-      console.error('⚠️  Server check failed, starting tunnel anyway...\n');
-      setTimeout(startTunnel, 2000);
-    }
+    console.error('✅ Component built successfully\n');
   }
+  
+  // Start the dev server after build completes
+  startServer();
 });
 
-waitProcess.stderr?.pipe(process.stderr);
-waitProcess.stdout?.pipe(process.stdout);
+function startServer() {
+  // Start the dev server
+  const proc = spawn('pnpm', ['dev:server'], {
+    stdio: 'inherit',
+    shell: true,
+    env: childEnv,
+  });
+  
+  setupServerHandlers(proc);
+  setupTunnel();
+}
+
+let serverProcess: ReturnType<typeof spawn> | null = null;
+let tunnelProcess: ReturnType<typeof spawn> | null = null;
+let waitProcess: ReturnType<typeof spawn> | null = null;
+
+function setupServerHandlers(proc: ReturnType<typeof spawn>) {
+  serverProcess = proc;
+  
+  serverProcess.on('error', (error) => {
+    console.error('Failed to start dev server:', error.message);
+    process.exit(1);
+  });
+
+  serverProcess.on('exit', (code) => {
+    if (code !== 0 && code !== null) {
+      console.error(`Dev server exited with code ${code}`);
+      if (tunnelProcess) {
+        tunnelProcess.kill('SIGTERM');
+      }
+      process.exit(code);
+    }
+  });
+}
+
+function setupTunnel() {
+  // Wait for server to be ready, then start tunnel (if not already running)
+  const waitScript = join(__dirname, 'wait-for-server.ts');
+  waitProcess = spawn('tsx', [waitScript], {
+    stdio: 'pipe',
+    shell: true,
+    env: childEnv,
+  });
+
+  waitProcess.on('exit', (code) => {
+    if (code === 0) {
+      if (!tunnelRunning) {
+        startTunnel();
+      } else {
+        console.error('\n✅ Server is ready. Tunnel is already running.\n');
+      }
+    } else {
+      // Fallback: start tunnel after delay even if check failed
+      if (!tunnelRunning) {
+        console.error('⚠️  Server check failed, starting tunnel anyway...\n');
+        setTimeout(startTunnel, 2000);
+      }
+    }
+  });
+
+  waitProcess.stderr?.pipe(process.stderr);
+  waitProcess.stdout?.pipe(process.stdout);
+}
 
 function startTunnel() {
   if (tunnelProcess) return; // Already started
@@ -117,7 +164,9 @@ function cleanup() {
   if (waitProcess && !waitProcess.killed) {
     waitProcess.kill('SIGTERM');
   }
-  serverProcess.kill('SIGTERM');
+  if (serverProcess && !serverProcess.killed) {
+    serverProcess.kill('SIGTERM');
+  }
   
   if (tunnelRunning) {
     console.error('\n⚠️  Tunnel is still running. Use "pnpm tunnel:stop" to stop it.\n');
@@ -125,21 +174,6 @@ function cleanup() {
   
   process.exit(0);
 }
-
-serverProcess.on('error', (error) => {
-  console.error('Failed to start dev server:', error.message);
-  process.exit(1);
-});
-
-serverProcess.on('exit', (code) => {
-  if (code !== 0 && code !== null) {
-    console.error(`Dev server exited with code ${code}`);
-    if (tunnelProcess) {
-      tunnelProcess.kill('SIGTERM');
-    }
-    process.exit(code);
-  }
-});
 
 process.on('SIGINT', cleanup);
 process.on('SIGTERM', cleanup);

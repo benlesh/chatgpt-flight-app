@@ -20,7 +20,8 @@
     "dev:server-only": "tsx watch src/mcp-server/server.ts",
     "dev:tunnel": "tsx scripts/start-tunnel.ts",
     "start": "tsx src/mcp-server/server.ts",
-    "build": "tsc",
+    "build": "tsc && npm run build:component",
+    "build:component": "tsx scripts/build-component.ts",
     "tunnel": "tsx scripts/start-tunnel.ts",
     "tunnel:stop": "tsx scripts/tunnel-stop.ts",
     "tunnel:status": "tsx scripts/tunnel-status.ts",
@@ -31,11 +32,19 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.25.2",
     "dotenv": "^17.2.3",
+    "leaflet": "^1.9.4",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-leaflet": "^4.2.1",
     "type-fest": "^5.4.0",
     "zod": "^3.25.76"
   },
   "devDependencies": {
+    "@types/leaflet": "^1.9.8",
     "@types/node": "^25.0.6",
+    "@types/react": "^18.3.3",
+    "@types/react-dom": "^18.3.0",
+    "esbuild": "^0.27.2",
     "tsx": "^4.21.0",
     "typescript": "^5.9.3"
   }

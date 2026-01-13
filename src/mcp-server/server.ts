@@ -1,11 +1,40 @@
 import 'dotenv/config';
 import { createServer, ServerResponse, IncomingMessage } from 'node:http';
+import { readFileSync, existsSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { z } from 'zod';
 import { OpenSkyApi } from './utils/opensky-api.js';
 import { geocodeLocation, calculateBoundingBox, GeocodingError } from './utils/geocoding.js';
 import type { StateVector } from '../types/opensky.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = dirname(__filename);
+
+// Helper function to get base URL from tunnel file or environment
+function getBaseUrl(): string {
+  // Check environment variable first
+  if (process.env.BASE_URL) {
+    return process.env.BASE_URL;
+  }
+  
+  // Try to read from tunnel URL file
+  const tunnelUrlFile = join(process.cwd(), '.tunnel-url');
+  if (existsSync(tunnelUrlFile)) {
+    try {
+      const tunnelUrl = readFileSync(tunnelUrlFile, 'utf-8').trim();
+      if (tunnelUrl) {
+        return tunnelUrl;
+      }
+    } catch (error) {
+      console.error('Error reading tunnel URL file:', error);
+    }
+  }
+  
+  return '';
+}
 
 const server = new McpServer({
   name: 'flight-app',
@@ -29,6 +58,52 @@ const openskyApi = new OpenSkyApi({
   clientSecret: process.env.OPENSKY_CLIENT_SECRET,
 });
 
+// Register the flight map component as a resource
+// According to OpenAI Apps SDK, components should be registered as resources with mimeType "text/html+skybridge"
+// Read the HTML wrapper that loads the bundled React component
+const componentHtmlPath = join(__dirname, 'components', 'flight-map-wrapper.html');
+const componentHtmlTemplate = existsSync(componentHtmlPath)
+  ? readFileSync(componentHtmlPath, 'utf-8')
+  : '<html><body><div id="root"></div><script src="{{BASE_URL}}/components/flight-map.js"></script></body></html>';
+
+// Register the flight map component as a resource
+// According to OpenAI Apps SDK, use ui://widget/ scheme for component resources
+server.registerResource(
+  'flight-map',
+  'ui://widget/flight-map.html',
+  {
+    mimeType: 'text/html+skybridge',
+    description: 'Interactive map showing flight locations',
+  },
+  async () => {
+    // Get the base URL (from tunnel or environment) and inject it into the HTML
+    const baseUrl = getBaseUrl();
+    // Ensure base URL doesn't have trailing slash for clean path construction
+    const cleanBaseUrl = baseUrl ? baseUrl.replace(/\/$/, '') : '';
+    // Replace placeholder with actual base URL
+    // If no base URL is available, the placeholder will be empty, making it a relative path
+    // However, ChatGPT needs an absolute URL, so we should log a warning if base URL is missing
+    const componentHtml = componentHtmlTemplate.replace('{{BASE_URL}}', cleanBaseUrl);
+    
+    if (!cleanBaseUrl) {
+      console.error('⚠️  WARNING: No base URL available for component. Component may not load correctly.');
+      console.error('   Set BASE_URL environment variable or ensure tunnel URL file exists.');
+    } else {
+      console.error(`✅ Component HTML will load JS from: ${cleanBaseUrl}/components/flight-map.js`);
+    }
+    
+    return {
+      contents: [
+        {
+          uri: 'ui://widget/flight-map.html',
+          mimeType: 'text/html+skybridge',
+          text: componentHtml,
+        },
+      ],
+    };
+  }
+);
+
 server.registerTool('get_flights_near_me', {
     title: 'Get Flights Near Location',
     description: 'Get flights near a specified location (city/state or zip code)',
@@ -36,10 +111,14 @@ server.registerTool('get_flights_near_me', {
         location: z.string().describe('Location as city/state (e.g., "New York, NY") or zip code (e.g., "90210")'),
         radius: z.number().optional().describe('Search radius in kilometers (default: 50)'),
     }),
+    _meta: {
+        'openai/outputTemplate': 'ui://widget/flight-map.html',
+    },
 }, async ({ location, radius = 50 }) => {
-    console.error('=== Tool: get_flights_near_me ===');
+    console.error('=== Tool: get_flights_near_me CALLED ===');
     console.error('Location:', location);
     console.error('Radius:', radius);
+    console.error('Timestamp:', new Date().toISOString());
     
     try {
         // Geocode the location to get coordinates
@@ -129,7 +208,7 @@ server.registerTool('get_flights_near_me', {
             };
         }
         
-        // Format flight information
+        // Format flight information for text display
         const flightList = validFlights
             .slice(0, 50) // Limit to first 50 flights for readability
             .map((flight: StateVector) => {
@@ -148,13 +227,64 @@ server.registerTool('get_flights_near_me', {
         const moreText = validFlights.length > 50 
             ? `\n\n(Showing first 50 of ${validFlights.length} flights)` 
             : '';
+
+        // Format flight data for map component
+        const flightData = validFlights.map((flight: StateVector) => {
+            const callsign = flight.callsign || 'Unknown';
+            const altitude = flight.baroAltitude !== null 
+                ? `${Math.round(flight.baroAltitude)}m` 
+                : 'Unknown';
+            const velocity = flight.velocity !== null 
+                ? `${Math.round(flight.velocity * 3.6)} km/h` 
+                : 'Unknown';
+            
+            return {
+                lat: flight.latitude!,
+                lon: flight.longitude!,
+                callsign,
+                altitude,
+                velocity,
+                originCountry: flight.originCountry,
+            };
+        });
+
+        // Validate flight data
+        const validFlightData = flightData.filter(f => 
+            typeof f.lat === 'number' && 
+            typeof f.lon === 'number' && 
+            !isNaN(f.lat) && 
+            !isNaN(f.lon)
+        );
         
-        return {
-            content: [{
-                type: 'text',
-                text: `Found ${validFlights.length} flight(s) within ${radius}km of ${location} (${coords.lat.toFixed(4)}, ${coords.lon.toFixed(4)}):\n\n${flightList}${moreText}`,
-            }],
-        };
+        console.error('=== Preparing Component Response ===');
+        console.error('Flight data count:', validFlightData.length);
+        console.error('Sample flight data:', validFlightData.length > 0 ? JSON.stringify(validFlightData[0], null, 2) : 'none');
+        
+        // According to OpenAI Apps SDK:
+        // 1. Return structuredContent - this becomes window.openai.toolOutput in the component
+        // 2. Include _meta["openai/outputTemplate"] in the response to reference the component resource
+        // 3. The response should include structuredContent with the data for the component
+        const response = {
+            content: [
+                {
+                    type: 'text' as const,
+                    text: `Found ${validFlights.length} flight(s) within ${radius}km of ${location} (${coords.lat.toFixed(4)}, ${coords.lon.toFixed(4)}):\n\n${flightList}${moreText}`,
+                },
+            ],
+            structuredContent: {
+                flights: validFlightData,
+            },
+            _meta: {
+                'openai/outputTemplate': 'ui://widget/flight-map.html',
+            },
+        } as any; // structuredContent and _meta are OpenAI Apps SDK extensions not in base MCP types
+        
+        console.error('=== Returning Response ===');
+        console.error('Response has structuredContent:', !!(response as any).structuredContent);
+        console.error('Response has _meta:', !!(response as any)._meta);
+        console.error('Flight data in structuredContent:', (response as any).structuredContent.flights.length);
+        
+        return response;
     } catch (error) {
         // Log detailed error information for debugging
         console.error('=== Tool Error ===');
@@ -260,17 +390,54 @@ async function main() {
         await transport.handleRequest(req, res);
         console.error('>>> MCP request handled successfully');
       } catch (error) {
-        console.error('Error handling MCP request:', error);
+        console.error('=== Error handling MCP request ===');
+        console.error('Error:', error);
         if (error instanceof Error) {
+          console.error('Error name:', error.name);
+          console.error('Error message:', error.message);
           console.error('Error stack:', error.stack);
         }
+        console.error('Response headers sent:', res.headersSent);
+        console.error('===============================');
         if (!res.headersSent) {
           res.writeHead(500, { 'Content-Type': 'text/plain' });
           res.end('Internal Server Error');
         }
       }
+    } else if (pathname === '/components/flight-map.js') {
+      // Serve the bundled React component JavaScript
+      console.error('>>> Serving bundled component JS');
+      // Use __dirname-relative path for consistency with HTML file resolution
+      const componentJsPath = join(__dirname, '..', '..', 'dist', 'components', 'flight-map.js');
+      if (existsSync(componentJsPath)) {
+        try {
+          const componentJs = readFileSync(componentJsPath, 'utf-8');
+          res.writeHead(200, {
+            'Content-Type': 'application/javascript',
+            'Access-Control-Allow-Origin': '*',
+            'Cache-Control': 'public, max-age=3600',
+          });
+          res.end(componentJs);
+        } catch (error) {
+          console.error('Error reading component JS:', error);
+          res.writeHead(500, { 'Content-Type': 'text/plain' });
+          res.end('Error loading component');
+        }
+      } else {
+        console.error('Component JS not found at:', componentJsPath);
+        res.writeHead(404, { 'Content-Type': 'text/plain' });
+        res.end('Component not built. Run: npm run build:component');
+      }
+    } else if (pathname === '/') {
+      // Handle root path request (ChatGPT might probe this)
+      console.error('>>> Root path requested, returning simple response');
+      res.writeHead(200, {
+        'Content-Type': 'text/plain',
+        'Access-Control-Allow-Origin': '*',
+      });
+      res.end('Flight App MCP Server - Use /mcp endpoint');
     } else {
-      console.error('>>> 404 - pathname not /mcp');
+      console.error('>>> 404 - pathname not /mcp, /components/flight-map.js, or /');
       error404(res);
     }
   });
