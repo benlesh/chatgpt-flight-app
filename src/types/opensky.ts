@@ -44,6 +44,8 @@ export interface StateVector {
   spi: boolean;
   /** Origin of this state's position */
   positionSource: number;
+  /** ADS-B Emitter Category (0-20). Can be null if not available */
+  category: number | null;
 }
 
 /**

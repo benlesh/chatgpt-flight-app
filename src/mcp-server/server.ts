@@ -245,8 +245,12 @@ server.registerTool('get_flights_near_me', {
                 altitude,
                 velocity,
                 originCountry: flight.originCountry,
+                heading: flight.trueTrack, // Heading in degrees (0-360, clockwise from north)
+                category: flight.category, // ADS-B Emitter Category (0-20)
             };
         });
+
+        // rebuild
 
         // Validate flight data
         const validFlightData = flightData.filter(f => 
@@ -354,9 +358,6 @@ async function main() {
       return;
     }
 
-    console.error('>>>', req.method, req.url);
-    console.error('>>> Headers:', JSON.stringify(req.headers, null, 2));
-    
     // Handle both relative paths and full URLs (from proxies/tunnels)
     let pathname: string;
     if (req.url.startsWith('http://') || req.url.startsWith('https://')) {
@@ -428,6 +429,19 @@ async function main() {
         res.writeHead(404, { 'Content-Type': 'text/plain' });
         res.end('Component not built. Run: npm run build:component');
       }
+    } else if (pathname === '/components/flight-map.html' || pathname === '/widget/flight-map.html') {
+      // Serve the component HTML wrapper (in case ChatGPT tries to fetch it via HTTP GET)
+      console.error('>>> Serving component HTML wrapper');
+      const baseUrl = getBaseUrl();
+      const cleanBaseUrl = baseUrl ? baseUrl.replace(/\/$/, '') : '';
+      const componentHtml = componentHtmlTemplate.replace('{{BASE_URL}}', cleanBaseUrl);
+      
+      res.writeHead(200, {
+        'Content-Type': 'text/html+skybridge',
+        'Access-Control-Allow-Origin': '*',
+        'Cache-Control': 'public, max-age=3600',
+      });
+      res.end(componentHtml);
     } else if (pathname === '/') {
       // Handle root path request (ChatGPT might probe this)
       console.error('>>> Root path requested, returning simple response');

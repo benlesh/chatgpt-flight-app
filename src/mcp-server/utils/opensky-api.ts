@@ -536,10 +536,10 @@ export class OpenSkyApi {
   /**
    * Parses a state vector array into a StateVector object
    * 
-   * The OpenSky API returns state vectors as arrays with 17 elements:
+   * The OpenSky API returns state vectors as arrays with 17 elements (or 18 with category):
    * [icao24, callsign, origin_country, time_position, last_contact, longitude, 
    *  latitude, baro_altitude, on_ground, velocity, true_track, vertical_rate, 
-   *  sensors, geo_altitude, squawk, spi, position_source]
+   *  sensors, geo_altitude, squawk, spi, position_source, category?]
    * 
    * @param stateArray - Array representation of a state vector
    * @returns Parsed StateVector object
@@ -556,7 +556,7 @@ export class OpenSkyApi {
     // Array indices: 0=icao24, 1=callsign, 2=origin_country, 3=time_position,
     // 4=last_contact, 5=longitude, 6=latitude, 7=baro_altitude, 8=on_ground,
     // 9=velocity, 10=true_track, 11=vertical_rate, 12=sensors, 13=geo_altitude,
-    // 14=squawk, 15=spi, 16=position_source
+    // 14=squawk, 15=spi, 16=position_source, 17=category (if available)
     return {
       icao24: String(stateArray[0] || ''),
       callsign: stateArray[1] ? String(stateArray[1]).trim() || null : null,
@@ -575,6 +575,7 @@ export class OpenSkyApi {
       squawk: stateArray[14] ? String(stateArray[14]) : null,
       spi: Boolean(stateArray[15]),
       positionSource: Number(stateArray[16]) || 0,
+      category: typeof stateArray[17] === 'number' ? stateArray[17] : null,
     };
   }
 
